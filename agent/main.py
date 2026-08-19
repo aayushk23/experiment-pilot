@@ -1655,7 +1655,7 @@ async def headless_main(
 
 
 def cli():
-    """Entry point for the ml-intern CLI command."""
+    """Entry point for the ml-intern and experiment-pilot CLI commands."""
     import logging as _logging
     import warnings
 
@@ -1667,7 +1667,24 @@ def cli():
     # Suppress whoosh invalid escape sequence warnings (third-party, unfixed upstream)
     warnings.filterwarnings("ignore", category=SyntaxWarning, module="whoosh")
 
-    parser = argparse.ArgumentParser(description="Hugging Face Agent CLI")
+    # Keep the original prompt-first CLI intact while adding a bounded command
+    # namespace for ExperimentPilot's local experiment store. A quoted prompt
+    # such as ``"experiment list"`` is still treated as an agent prompt; only
+    # the standalone first argument opts into the subcommand parser.
+    if len(sys.argv) > 1 and sys.argv[1] == "experiment":
+        from agent.experiments_cli import main as experiments_main
+
+        command = Path(sys.argv[0]).name
+        raise SystemExit(
+            experiments_main(
+                sys.argv[2:],
+                prog=f"{command} experiment",
+            )
+        )
+
+    parser = argparse.ArgumentParser(
+        description="ExperimentPilot autonomous ML research agent"
+    )
     parser.add_argument(
         "prompt", nargs="?", default=None, help="Run headlessly with this prompt"
     )

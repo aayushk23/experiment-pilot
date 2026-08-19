@@ -11,7 +11,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 from agent.config import load_config
-from agent.core.agent_loop import process_submission
+from agent.core.agent_loop import (
+    finalize_session_experiment,
+    process_submission,
+)
 from agent.core.model_ids import (
     GLM_52_MODEL_ID,
     is_known_router_model_id,
@@ -235,6 +238,16 @@ class SessionManager:
             except asyncio.CancelledError:
                 pass
             self._reaper_task = None
+        session_tasks = [
+            agent_session.task
+            for agent_session in self.sessions.values()
+            if agent_session.task is not None and not agent_session.task.done()
+        ]
+        for task in session_tasks:
+            task.cancel()
+        if session_tasks:
+            await asyncio.gather(*session_tasks, return_exceptions=True)
+
         await self._cleanup_all_sandboxes_on_close()
         await self.messaging_gateway.close()
         if self.persistence_store is not None:
@@ -1686,9 +1699,8 @@ class SessionManager:
                 while session.is_running:
                     try:
                         # Wait for submission with timeout to allow checking is_running
-                        submission = await asyncio.wait_for(
-                            submission_queue.get(), timeout=1.0
-                        )
+                        async with asyncio.timeout(1.0):
+                            submission = await submission_queue.get()
                         agent_session.is_processing = True
                         self._touch(agent_session)
                         try:
@@ -1718,6 +1730,11 @@ class SessionManager:
                         )
 
         finally:
+            await finalize_session_experiment(
+                session,
+                warning="Hosted session runtime ended before a terminal event.",
+            )
+
             broadcast_task.cancel()
             try:
                 await broadcast_task

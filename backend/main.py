@@ -11,12 +11,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from agent.experiments import close_experiment_service, get_experiment_service
+
 # Load .env before importing routes/session_manager so persistence and model
 # modules see local settings during startup.
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 from routes.agent import router as agent_router  # noqa: E402
 from routes.auth import router as auth_router  # noqa: E402
+from routes.experiments import router as experiments_router  # noqa: E402
 from session_manager import session_manager  # noqa: E402
 
 # Configure logging
@@ -47,8 +50,15 @@ async def _flush_session_on_shutdown(sid: str, agent_session, semaphore) -> None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler."""
-    logger.info("Starting HF Agent backend...")
-    await session_manager.start()
+    logger.info("Starting ExperimentPilot backend...")
+    experiment_service = await get_experiment_service()
+    app.state.experiment_service = experiment_service
+    try:
+        await session_manager.start()
+    except Exception:
+        await close_experiment_service()
+        raise
+
     # Start in-process hourly KPI rollup. Replaces an external cron so the
     # rollup lives next to the data and reuses the Space's HF token.
     try:
@@ -57,30 +67,34 @@ async def lifespan(app: FastAPI):
         kpis_scheduler.start()
     except Exception as e:
         logger.warning("KPI scheduler failed to start: %s", e)
-    yield
-
-    logger.info("Shutting down HF Agent backend...")
     try:
-        import kpis_scheduler
+        yield
+    finally:
+        logger.info("Shutting down ExperimentPilot backend...")
+        try:
+            import kpis_scheduler
 
-        await kpis_scheduler.shutdown()
-    except Exception as e:
-        logger.warning("KPI scheduler shutdown failed: %s", e)
+            await kpis_scheduler.shutdown()
+        except Exception as e:
+            logger.warning("KPI scheduler shutdown failed: %s", e)
 
-    # Final-flush: save every still-active session so we don't lose traces on
-    # server restart. Billing refreshes are timeboxed and bounded; uploads are
-    # detached subprocesses.
-    try:
-        semaphore = asyncio.Semaphore(SHUTDOWN_USAGE_REFRESH_CONCURRENCY)
-        await asyncio.gather(
-            *(
-                _flush_session_on_shutdown(sid, agent_session, semaphore)
-                for sid, agent_session in list(session_manager.sessions.items())
+        # Final-flush: save every still-active session so we don't lose traces
+        # on server restart. Billing refreshes are timeboxed and bounded;
+        # uploads are detached subprocesses.
+        try:
+            semaphore = asyncio.Semaphore(SHUTDOWN_USAGE_REFRESH_CONCURRENCY)
+            await asyncio.gather(
+                *(
+                    _flush_session_on_shutdown(sid, agent_session, semaphore)
+                    for sid, agent_session in list(session_manager.sessions.items())
+                )
             )
-        )
-    except Exception as e:
-        logger.warning("Lifespan final-flush skipped: %s", e)
-    await session_manager.close()
+        except Exception as e:
+            logger.warning("Lifespan final-flush skipped: %s", e)
+        try:
+            await session_manager.close()
+        finally:
+            await close_experiment_service()
 
 
 # Disable FastAPI auto-docs when running on HF Spaces (SPACE_ID is set by the
@@ -89,8 +103,8 @@ async def lifespan(app: FastAPI):
 _DOCS_DISABLED = os.environ.get("SPACE_ID") is not None
 
 app = FastAPI(
-    title="HF Agent",
-    description="ML Engineering Assistant API",
+    title="ExperimentPilot",
+    description="Reproducible Autonomous ML Research API",
     version="1.0.0",
     lifespan=lifespan,
     docs_url=None if _DOCS_DISABLED else "/docs",
@@ -115,6 +129,7 @@ app.add_middleware(
 # Include routers
 app.include_router(agent_router)
 app.include_router(auth_router)
+app.include_router(experiments_router)
 
 # Serve static files (frontend build) in production
 static_path = Path(__file__).parent.parent / "static"
@@ -129,7 +144,7 @@ else:
 async def api_root():
     """API root endpoint."""
     return {
-        "name": "HF Agent API",
+        "name": "ExperimentPilot API",
         "version": "1.0.0",
         "docs": "/docs",
     }
