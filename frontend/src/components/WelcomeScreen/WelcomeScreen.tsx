@@ -266,7 +266,7 @@ export default function WelcomeScreen() {
         <Box
           component="img"
           src="/smolagents.webp"
-          alt="smolagents"
+          alt="ExperimentPilot"
           sx={{ width: 80, height: 80, mb: 2.5, display: 'block' }}
         />
 
@@ -281,7 +281,7 @@ export default function WelcomeScreen() {
             fontSize: { xs: '1.8rem', md: '2.4rem' },
           }}
         >
-          ML Intern
+          ExperimentPilot
         </Typography>
 
         {/* Description */}
@@ -298,7 +298,7 @@ export default function WelcomeScreen() {
             '& strong': { color: 'var(--text)', fontWeight: 600 },
           }}
         >
-          Your personal <strong>ML agent</strong>. It reads <strong>papers</strong>, finds <strong>datasets</strong>, trains <strong>models</strong>, and iterates until the numbers go up. Instructions in. Trained model out.
+          <strong>Reproducible autonomous ML research.</strong> Run the existing ML agent while ExperimentPilot records the source, data, models, environment, metrics, and artifacts needed to understand what happened.
         </Typography>
 
         {/* ── Checklist ──────────────────────────────────────────── */}
@@ -330,10 +330,10 @@ export default function WelcomeScreen() {
             /* Iframe: open in a full tab */
             <ChecklistStep
               stepNumber={1}
-              title="Open ML Intern"
-              description="Open the agent in a full browser tab to get started."
+              title="Open ExperimentPilot"
+              description="Open ExperimentPilot in a full browser tab to get started."
               status="active"
-              actionLabel="Open ML Intern"
+              actionLabel="Open ExperimentPilot"
               actionIcon={<OpenInNewIcon sx={{ fontSize: 16 }} />}
               actionHref={spaceHost}
               isLast
@@ -389,7 +389,7 @@ export default function WelcomeScreen() {
           variant="caption"
           sx={{ mt: 4, color: 'var(--muted-text)', opacity: 0.5, fontSize: '0.7rem' }}
         >
-          Conversations are saved to a Hugging Face Hub dataset under your account. Usage is billed based on the compute time of your agent's actions.
+          Agent sessions remain powered by Hugging Face's ml-intern foundation. Experiment records explicitly mark provenance that could not be captured.
         </Typography>
       </Box>
     </Box>

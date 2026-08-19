@@ -17,6 +17,8 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
+import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
+import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
 
 import { useSessionStore } from '@/store/sessionStore';
 import { useAgentStore } from '@/store/agentStore';
@@ -27,6 +29,8 @@ import CodePanel from '@/components/CodePanel/CodePanel';
 import WelcomeScreen from '@/components/WelcomeScreen/WelcomeScreen';
 import YoloControl from '@/components/YoloControl';
 import UsageMeter from '@/components/UsageMeter';
+import ExperimentsArea from '@/components/Experiments/ExperimentsArea';
+import { useHashRoute } from '@/hooks/useHashRoute';
 import { apiFetch } from '@/utils/api';
 import { inferenceCreditCta, isInferenceCreditError } from '@/utils/inferenceBilling';
 
@@ -48,6 +52,8 @@ export default function AppLayout() {
 
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const route = useHashRoute();
+  const isExperiments = route.area === 'experiments';
 
   const [showExpiredToast, setShowExpiredToast] = useState(false);
   const disconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -110,6 +116,13 @@ export default function AppLayout() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hasAnySessions = sessions.length > 0;
+
+  // Persistent drawers default open on desktop. Close the temporary variant
+  // when entering the mobile breakpoint so first-run and experiment pages are
+  // not obscured by the chat-session list.
+  useEffect(() => {
+    if (isMobile) setLeftSidebarOpen(false);
+  }, [isMobile, setLeftSidebarOpen]);
 
   // Debounced "session expired" toast
   useEffect(() => {
@@ -199,15 +212,6 @@ export default function AppLayout() {
     }).catch(() => {});
   };
 
-  // -- Welcome screen: no sessions at all ---------------------------------
-  if (!hasAnySessions) {
-    return (
-      <Box sx={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
-        <WelcomeScreen />
-      </Box>
-    );
-  }
-
   // -- Sidebar drawer -----------------------------------------------------
   const sidebarDrawer = (
     <Drawer
@@ -276,36 +280,81 @@ export default function AppLayout() {
           zIndex: 1200,
           flexShrink: 0,
         }}>
-          <IconButton onClick={toggleLeftSidebar} size="small">
+          <IconButton onClick={toggleLeftSidebar} size="small" aria-label={isLeftSidebarOpen ? 'Close task sidebar' : 'Open task sidebar'}>
             {isLeftSidebarOpen && !isMobile ? <ChevronLeftIcon /> : <MenuIcon />}
           </IconButton>
 
-          <Box sx={{ flex: 1, display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 0.75 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, ml: 0.75 }}>
             <Box
               component="img"
               src="/smolagents.webp"
-              alt="smolagents"
-              sx={{ width: { xs: 20, md: 22 }, height: { xs: 20, md: 22 } }}
+              alt=""
+              sx={{ display: { xs: 'none', sm: 'block' }, width: 22, height: 22 }}
             />
             <Typography
               variant="subtitle1"
               sx={{
-                fontWeight: 700,
+                display: { xs: 'none', sm: 'block' },
+                fontWeight: 800,
                 color: 'var(--text)',
-                letterSpacing: '-0.01em',
-                fontSize: { xs: '0.88rem', md: '0.95rem' },
+                letterSpacing: '-0.02em',
+                fontSize: '0.95rem',
               }}
             >
-              ML Intern
+              ExperimentPilot
             </Typography>
           </Box>
 
+          <Box
+            component="nav"
+            aria-label="Primary navigation"
+            sx={{ flex: 1, display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 0.5, px: { xs: 0.5, sm: 2 } }}
+          >
+            <Button
+              component="a"
+              href="#/"
+              size="small"
+              variant={!isExperiments ? 'contained' : 'text'}
+              color={!isExperiments ? 'primary' : 'inherit'}
+              aria-current={!isExperiments ? 'page' : undefined}
+              aria-label="Chat workspace"
+              startIcon={<ChatBubbleOutlineRoundedIcon />}
+              sx={{
+                minWidth: { xs: 36, sm: 78 },
+                color: !isExperiments ? '#111' : 'text.secondary',
+                '& .MuiButton-startIcon': { m: { xs: 0, sm: '0 6px 0 -4px' } },
+              }}
+            >
+              <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>Chat</Box>
+            </Button>
+            <Button
+              component="a"
+              href="#/experiments"
+              size="small"
+              variant={isExperiments ? 'contained' : 'text'}
+              color={isExperiments ? 'primary' : 'inherit'}
+              aria-current={isExperiments ? 'page' : undefined}
+              aria-label="Experiments workspace"
+              startIcon={<ScienceOutlinedIcon />}
+              sx={{
+                minWidth: { xs: 36, sm: 112 },
+                color: isExperiments ? '#111' : 'text.secondary',
+                '& .MuiButton-startIcon': { m: { xs: 0, sm: '0 6px 0 -4px' } },
+              }}
+            >
+              <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>Experiments</Box>
+            </Button>
+          </Box>
+
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <UsageMeter />
-            <YoloControl />
+            <Box sx={{ display: { xs: isExperiments ? 'none' : 'flex', sm: 'flex' }, alignItems: 'center', gap: 0.5 }}>
+              <UsageMeter />
+              <YoloControl />
+            </Box>
             <IconButton
               onClick={toggleTheme}
               size="small"
+              aria-label={`Use ${themeMode === 'dark' ? 'light' : 'dark'} theme`}
               sx={{
                 color: 'text.secondary',
                 '&:hover': { color: 'primary.main' },
@@ -345,21 +394,25 @@ export default function AppLayout() {
             overflow: 'hidden',
           }}
         >
-          {/* Chat area */}
+          {/* Chat stays mounted while Experiments is visible so background
+              SessionChat hooks keep their SSE subscriptions and state. */}
           <Box
             component="main"
             className="chat-pane"
+            aria-hidden={isExperiments}
             sx={{
               flexGrow: 1,
-              display: 'flex',
+              display: isExperiments ? 'none' : 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
               background: 'var(--body-gradient)',
-              p: { xs: 1.5, sm: 2, md: 3 },
+              p: hasAnySessions ? { xs: 1.5, sm: 2, md: 3 } : 0,
               minWidth: 0,
             }}
           >
-            {activeSessionId ? (
+            {!hasAnySessions ? (
+              <WelcomeScreen />
+            ) : activeSessionId ? (
               // Render ALL sessions — each owns its own useAgentChat.
               // Only the active one renders visible UI (others return null).
               sessions.map((s) => (
@@ -392,8 +445,10 @@ export default function AppLayout() {
             )}
           </Box>
 
+          {route.area === 'experiments' && <ExperimentsArea route={route} />}
+
           {/* Code panel -- inline on desktop, overlay drawer on mobile */}
-          {isRightPanelOpen && !isMobile && (
+          {!isExperiments && isRightPanelOpen && !isMobile && (
             <>
               <Box
                 onMouseDown={startResizing}
@@ -432,7 +487,7 @@ export default function AppLayout() {
       </Box>
 
       {/* Code panel -- drawer overlay on mobile */}
-      {isMobile && (
+      {!isExperiments && isMobile && (
         <Drawer
           anchor="bottom"
           open={isRightPanelOpen}

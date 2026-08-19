@@ -6,7 +6,7 @@ import App from './App';
 import { darkTheme, lightTheme } from './theme';
 import { useLayoutStore } from './store/layoutStore';
 
-function Root() {
+export function Root() {
   const themeMode = useLayoutStore((s) => s.themeMode);
   const theme = themeMode === 'light' ? lightTheme : darkTheme;
 
