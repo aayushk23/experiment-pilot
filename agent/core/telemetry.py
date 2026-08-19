@@ -108,11 +108,17 @@ async def record_llm_call(
     """
     usage = extract_usage(response) if response is not None else {}
     cost_usd = 0.0
+    cost_available = False
+    cost_source = "unavailable"
     if response is not None:
         try:
             from litellm import completion_cost
 
-            cost_usd = float(completion_cost(completion_response=response) or 0.0)
+            raw_cost = completion_cost(completion_response=response)
+            if raw_cost is not None:
+                cost_usd = float(raw_cost)
+                cost_available = True
+                cost_source = "litellm_completion_cost"
         except Exception:
             cost_usd = 0.0
     from agent.core.session import Event  # local import to avoid cycle
@@ -123,6 +129,8 @@ async def record_llm_call(
             "latency_ms": latency_ms,
             "finish_reason": finish_reason,
             "cost_usd": cost_usd,
+            "cost_available": cost_available,
+            "cost_source": cost_source,
             "kind": kind,
             **usage,
         }
@@ -134,7 +142,12 @@ async def record_llm_call(
         )
     except Exception as e:
         logger.debug("record_llm_call failed (non-fatal): %s", e)
-    return {"cost_usd": cost_usd, **usage}
+    return {
+        "cost_usd": cost_usd,
+        "cost_available": cost_available,
+        "cost_source": cost_source,
+        **usage,
+    }
 
 
 # ── hf_jobs ────────────────────────────────────────────────────────────────
@@ -164,6 +177,11 @@ async def record_hf_job_submit(
 
     t_start = time.monotonic()
     try:
+        from agent.experiments.hf_provenance import (
+            bounded_job_dependencies,
+            submitted_payload_sha256,
+        )
+
         script_text = args.get("script") or args.get("command") or ""
         await session.send_event(
             Event(
@@ -176,6 +194,8 @@ async def record_hf_job_submit(
                     "job_type": job_type,
                     "image": image,
                     "namespace": args.get("namespace"),
+                    "script_sha256": submitted_payload_sha256(args),
+                    "dependencies": bounded_job_dependencies(args.get("dependencies")),
                     "push_to_hub": _infer_push_to_hub(script_text),
                 },
             )

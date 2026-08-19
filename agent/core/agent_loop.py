@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import litellm
 from litellm import (
     ChatCompletionMessageToolCall,
     Message,
@@ -60,6 +61,14 @@ from agent.tools.sandbox_tool import (
     start_cpu_sandbox_preload,
     teardown_session_sandbox,
 )
+
+# Agent runtime entry points import this module directly, bypassing the package's
+# lazy public export. Keep provider compatibility settings here while allowing
+# experiment-only API and CLI imports to remain lightweight and offline.
+litellm.drop_params = True
+litellm.suppress_debug_info = True
+litellm.modify_params = True
+
 
 logger = logging.getLogger(__name__)
 
@@ -2571,6 +2580,100 @@ class Handlers:
         return True
 
 
+async def _ensure_experiment_recorder(
+    session: Session,
+    *,
+    resume: bool = False,
+):
+    """Attach the best-effort provenance recorder used by all transports."""
+
+    recorder = getattr(session, "experiment_recorder", None)
+    try:
+        owner_id = str(session.user_id or "dev")
+        identity_changed = recorder is None or (
+            recorder.owner_id != owner_id or recorder.session_id != session.session_id
+        )
+        if identity_changed:
+            from agent.experiments import (
+                ExperimentRecorder,
+                get_experiment_service,
+                infer_model_provider,
+            )
+
+            service = await get_experiment_service()
+            recorder = ExperimentRecorder(
+                service,
+                owner_id=owner_id,
+                session_id=session.session_id,
+                model_id=session.config.model_name,
+                model_provider=infer_model_provider(session.config.model_name),
+                cwd=Path.cwd(),
+            )
+            session.experiment_recorder = recorder
+        else:
+            recorder.model_id = session.config.model_name
+            recorder.model_provider = infer_model_provider(session.config.model_name)
+        if resume and recorder.active_experiment_id is None:
+            await recorder.resume()
+        return recorder
+    except Exception as exc:  # noqa: BLE001 - provenance must never break a turn
+        logger.warning(
+            "Experiment recorder unavailable for session %s (%s)",
+            getattr(session, "session_id", "unknown"),
+            type(exc).__name__,
+        )
+        return None
+
+
+async def _begin_experiment(session: Session, task: str) -> None:
+    """Start one experiment for one top-level user submission."""
+
+    recorder = await _ensure_experiment_recorder(session, resume=True)
+    if recorder is None:
+        return
+    try:
+        await recorder.begin(task)
+    except Exception as exc:  # noqa: BLE001 - provenance must never break a turn
+        logger.warning(
+            "Experiment start failed for session %s (%s)",
+            session.session_id,
+            type(exc).__name__,
+        )
+
+
+async def finalize_session_experiment(
+    session: Session,
+    *,
+    status: str = "interrupted",
+    warning: str,
+) -> None:
+    """Resume, terminalize, and flush a session run without breaking the agent."""
+
+    recorder = await _ensure_experiment_recorder(session, resume=True)
+    if recorder is None:
+        return
+    try:
+        from agent.experiments import ExperimentStatus
+
+        await recorder.finish(
+            ExperimentStatus(status),
+            warnings=[warning],
+        )
+        await recorder.flush()
+    except Exception as exc:  # noqa: BLE001 - best-effort shutdown boundary
+        logger.warning(
+            "Experiment finalization failed for session %s (%s)",
+            session.session_id,
+            type(exc).__name__,
+        )
+
+
+async def _finish_active_experiment(session: Session, reason: str) -> None:
+    """Close a run that can no longer continue, without affecting the agent."""
+
+    await finalize_session_experiment(session, warning=reason)
+
+
 async def process_submission(session: Session, submission) -> bool:
     """
     Process a single submission and return whether to continue running.
@@ -2583,6 +2686,10 @@ async def process_submission(session: Session, submission) -> bool:
 
     if op.op_type == OpType.USER_INPUT:
         text = op.data.get("text", "") if op.data else ""
+        if text and session.pending_approval:
+            await Handlers._abandon_pending_approval(session)
+        if text.strip():
+            await _begin_experiment(session, text)
         await Handlers.run_agent(session, text)
         return True
 
@@ -2596,11 +2703,17 @@ async def process_submission(session: Session, submission) -> bool:
 
     if op.op_type == OpType.NEW:
         clear_screen = bool((op.data or {}).get("clear_screen"))
+        await _finish_active_experiment(
+            session, "A new conversation replaced this run."
+        )
         await Handlers.new_conversation(session, clear_screen=clear_screen)
         return True
 
     if op.op_type == OpType.RESUME:
         path = op.data.get("path") if op.data else None
+        await _finish_active_experiment(
+            session, "A saved conversation replaced this run."
+        )
         if path:
             await Handlers.resume(session, path)
         else:
@@ -2611,10 +2724,12 @@ async def process_submission(session: Session, submission) -> bool:
 
     if op.op_type == OpType.EXEC_APPROVAL:
         approvals = op.data.get("approvals", []) if op.data else []
+        await _ensure_experiment_recorder(session, resume=True)
         await Handlers.exec_approval(session, approvals)
         return True
 
     if op.op_type == OpType.SHUTDOWN:
+        await _ensure_experiment_recorder(session, resume=True)
         return not await Handlers.shutdown(session)
 
     logger.warning(f"Unknown operation: {op.op_type}")
@@ -2708,6 +2823,12 @@ async def submission_loop(
         logger.info("Agent loop exited")
 
     finally:
+        await finalize_session_experiment(
+            session,
+            status="cancelled",
+            warning="Agent runtime exited before a terminal event.",
+        )
+
         # Emergency save if session saving is enabled and shutdown wasn't called properly
         if session.config.save_sessions and session.is_running:
             logger.info("Emergency save: preserving session before exit...")

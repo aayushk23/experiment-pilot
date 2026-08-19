@@ -16,6 +16,8 @@ from bson import BSON
 from pymongo import AsyncMongoClient, DeleteMany, ReturnDocument, UpdateOne
 from pymongo.errors import InvalidDocument, PyMongoError
 
+from agent.core.redact import scrub
+
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
@@ -42,6 +44,7 @@ def _safe_message_doc(message: dict[str, Any]) -> dict[str, Any]:
     Mongo's hard document limit is 16 MB.  We stay below that and store an
     explicit marker rather than failing the whole snapshot for one huge tool log.
     """
+    message = scrub(message)
     try:
         if len(BSON.encode({"message": message})) <= MAX_BSON_BYTES:
             return message
@@ -372,7 +375,7 @@ class MongoSessionStore(NoopSessionStore):
                     "session_id": session_id,
                     "seq": seq,
                     "event_type": event_type,
-                    "data": data or {},
+                    "data": scrub(data or {}),
                     "created_at": _now(),
                 }
             )

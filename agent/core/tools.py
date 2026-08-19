@@ -7,6 +7,7 @@ import logging
 import warnings
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Optional
+from uuid import uuid4
 
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
@@ -158,7 +159,7 @@ class ToolRouter:
         registered_names = []
         skipped_count = 0
         for tool in tools:
-            if tool.name in NOT_ALLOWED_TOOL_NAMES:
+            if tool.name in NOT_ALLOWED_TOOL_NAMES or tool.name in self.tools:
                 skipped_count += 1
                 continue
             registered_names.append(tool.name)
@@ -249,34 +250,65 @@ class ToolRouter:
         For MCP tools, converts the CallToolResult content blocks to a string.
         For built-in tools, calls their handler directly.
         """
+        recorder = getattr(session, "experiment_recorder", None)
+        recorder_call_id = tool_call_id or f"{tool_name}-{uuid4()}"
+        if recorder is not None:
+            try:
+                await recorder.tool_started(recorder_call_id, tool_name, arguments)
+            except Exception as exc:
+                logger.warning("Experiment tool-start capture failed: %s", exc)
+
+        async def finish_recording(output: str, success: bool) -> tuple[str, bool]:
+            if recorder is not None:
+                try:
+                    await recorder.tool_finished(
+                        recorder_call_id,
+                        tool_name,
+                        output,
+                        success,
+                    )
+                except Exception as exc:
+                    logger.warning("Experiment tool-finish capture failed: %s", exc)
+            return output, success
+
         # Check if this is a built-in tool with a handler
         tool = self.tools.get(tool_name)
         if tool and tool.handler:
             import inspect
 
-            # Check if handler accepts session argument
-            sig = inspect.signature(tool.handler)
-            if "session" in sig.parameters:
-                # Check if handler also accepts tool_call_id parameter
-                if "tool_call_id" in sig.parameters:
-                    return await tool.handler(
-                        arguments, session=session, tool_call_id=tool_call_id
-                    )
-                return await tool.handler(arguments, session=session)
-            return await tool.handler(arguments)
+            try:
+                # Check if handler accepts session argument
+                sig = inspect.signature(tool.handler)
+                if "session" in sig.parameters:
+                    # Check if handler also accepts tool_call_id parameter
+                    if "tool_call_id" in sig.parameters:
+                        result = await tool.handler(
+                            arguments, session=session, tool_call_id=tool_call_id
+                        )
+                    else:
+                        result = await tool.handler(arguments, session=session)
+                else:
+                    result = await tool.handler(arguments)
+            except Exception as exc:
+                await finish_recording(f"{type(exc).__name__}: {exc}", False)
+                raise
+            return await finish_recording(*result)
 
         # Otherwise, use MCP client
         if self._mcp_initialized:
             try:
                 result = await self.mcp_client.call_tool(tool_name, arguments)
                 output = convert_mcp_content_to_string(result.content)
-                return output, not result.is_error
+                return await finish_recording(output, not result.is_error)
             except ToolError as e:
                 # Catch MCP tool errors and return them to the agent
                 error_msg = f"Tool error: {str(e)}"
-                return error_msg, False
+                return await finish_recording(error_msg, False)
+            except Exception as exc:
+                await finish_recording(f"{type(exc).__name__}: {exc}", False)
+                raise
 
-        return "MCP client not initialized", False
+        return await finish_recording("MCP client not initialized", False)
 
 
 # ============================================================================

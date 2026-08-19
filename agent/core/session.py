@@ -127,9 +127,17 @@ class Session:
         self.autonomous_mode = autonomous_mode
         self.persistence_store = persistence_store
         self.tool_router = tool_router
+        self.experiment_recorder: Any | None = None
         self.stream = stream
         if config is None:
             raise ValueError("Session requires a Config")
+        if tool_router is not None:
+            try:
+                from agent.experiments import create_experiment_log_tool
+
+                tool_router.register_tool(create_experiment_log_tool(self))
+            except Exception as exc:
+                logger.warning("Experiment metadata tool unavailable: %s", exc)
         tool_specs = tool_router.get_tool_specs_for_llm() if tool_router else []
         self.context_manager = context_manager or ContextManager(
             model_max_tokens=_get_max_tokens_safe(config.model_name),
@@ -207,6 +215,17 @@ class Session:
                 )
             except Exception as e:
                 logger.debug("Event persistence failed for %s: %s", self.session_id, e)
+
+        recorder = self.experiment_recorder
+        if recorder is not None:
+            try:
+                await recorder.observe_event(event.event_type, event.data)
+            except Exception as exc:
+                logger.warning(
+                    "Experiment event capture failed for %s: %s",
+                    self.session_id,
+                    exc,
+                )
 
         await self.event_queue.put(event)
         await self._enqueue_auto_notification_requests(event)

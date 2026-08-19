@@ -39,6 +39,66 @@ _SECRETY_NAMES = re.compile(
     r"\s*[:=]\s*([^\s\"']+)"
 )
 
+# Structured payloads need key-aware protection as well as value-pattern
+# matching. Short or non-standard secrets (for example ``{"password": "x"}``)
+# cannot be identified reliably from their value alone, while the field name is
+# an unambiguous signal. Normalising separators keeps camelCase, kebab-case and
+# environment-variable spellings under the same policy.
+_SENSITIVE_KEY_PARTS = {
+    "apikey",
+    "accesskey",
+    "authorization",
+    "clientsecret",
+    "cookie",
+    "credential",
+    "credentials",
+    "password",
+    "passwd",
+    "privatekey",
+    "secret",
+    "secretkey",
+    "sessioncookie",
+}
+_SENSITIVE_TOKEN_KEYS = {
+    "accesstoken",
+    "apitoken",
+    "authtoken",
+    "bearertoken",
+    "csrftoken",
+    "githubtoken",
+    "hftoken",
+    "idtoken",
+    "oauthtoken",
+    "refreshtoken",
+    "sessiontoken",
+    "slackbottoken",
+    "token",
+}
+_REDACTED_VALUE = "[REDACTED]"
+
+
+def _normalized_key(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+
+def is_sensitive_key(value: Any) -> bool:
+    """Return whether a structured field name denotes secret material."""
+    key = _normalized_key(value)
+    return bool(key) and (
+        key in _SENSITIVE_TOKEN_KEYS
+        or any(key.endswith(part) for part in _SENSITIVE_KEY_PARTS)
+    )
+
+
+def _scrub_field(key: Any, value: Any) -> Any:
+    if not is_sensitive_key(key):
+        return scrub(value)
+    if isinstance(value, str):
+        patterned = scrub_string(value)
+        if patterned != value:
+            return patterned
+    return _REDACTED_VALUE
+
 
 def scrub_string(s: str) -> str:
     """Apply all redaction patterns to a single string. Safe on non-strings."""
@@ -58,7 +118,7 @@ def scrub(obj: Any) -> Any:
     if isinstance(obj, str):
         return scrub_string(obj)
     if isinstance(obj, dict):
-        return {k: scrub(v) for k, v in obj.items()}
+        return {k: _scrub_field(k, v) for k, v in obj.items()}
     if isinstance(obj, list):
         return [scrub(v) for v in obj]
     if isinstance(obj, tuple):
