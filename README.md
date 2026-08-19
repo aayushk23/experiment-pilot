@@ -5,8 +5,6 @@
 ExperimentPilot is an autonomous ML research workspace that records the context behind every run: source revision, models, datasets, configuration, environment, tools, Hugging Face Jobs, metrics, usage, artifacts, and failures. The result is a searchable experiment registry with honest provenance, direction-aware comparisons, and deterministic reproduction reports.
 
 > ExperimentPilot is based on Hugging Face's open-source `ml-intern` project.
->
-> Upstream: [huggingface/ml-intern](https://github.com/huggingface/ml-intern)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB)
@@ -422,14 +420,6 @@ Using hosted inference, the Hugging Face Hub, MCP servers, OAuth, or Jobs still 
 - Add OpenTelemetry export for operational metrics while keeping experiment provenance separate.
 - Add a migration/versioning command for long-lived experiment stores.
 - Add deployment guidance for a multi-instance MongoDB-backed service.
-
-## Upstream / Attribution
-
-> ExperimentPilot is based on Hugging Face's open-source `ml-intern` project.
-
-The autonomous agent loop, tool ecosystem, MCP and Hugging Face integrations, approval system, session/event architecture, CLI foundation, FastAPI application, and original React interface come from [huggingface/ml-intern](https://github.com/huggingface/ml-intern) and its contributors.
-
-ExperimentPilot preserves the upstream Git history and the original [Apache-2.0 license](LICENSE). It does not claim authorship of Hugging Face's underlying agent framework.
 
 ## Original ExperimentPilot Contributions
 
